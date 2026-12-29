@@ -1,0 +1,19 @@
+diff --git a/lib/segment/src/vector_storage/dense/immutable_dense_vectors.rs b/lib/segment/src/vector_storage/dense/immutable_dense_vectors.rs
+index f6d587a04..c8ce2b5ad 100644
+--- a/lib/segment/src/vector_storage/dense/immutable_dense_vectors.rs
++++ b/lib/segment/src/vector_storage/dense/immutable_dense_vectors.rs
+@@ -165,6 +165,14 @@ impl<T: PrimitiveVectorElement, S: UniversalRead<T>> ImmutableDenseVectors<T, S>
+                 maybe_uninit_fill_from(&mut vectors_buffer, iter).0
+             };
+ 
++            if S::kind() == common::universal_io::UniversalKind::Mmap {
++                let mut first_bytes = [0_u8; VECTOR_READ_BATCH_SIZE];
++                for (value, vector) in first_bytes.iter_mut().zip(vectors.iter()) {
++                    *value = unsafe { vector.as_ptr().cast::<u8>().read() };
++                }
++                std::hint::black_box(&first_bytes);
++            }
++
+             let batch_offset = VECTOR_READ_BATCH_SIZE * batch_idx;
+ 
+             for (vector_idx, vec) in vectors.iter().enumerate() {

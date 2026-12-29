@@ -1,0 +1,36 @@
+#!/bin/sh
+# Reboot once into one of the two evaluated kernels. The default boot entry is
+# not changed, so the next ordinary reboot returns to the usual kernel.
+#
+#   sudo vecmap-boot mmap      unpatched kernel, for the mmap baseline
+#   sudo vecmap-boot vecmap    patched kernel, for mmap-fl and vecmap
+set -e
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+KERNEL_MMAP= KERNEL_VECMAP=
+. /etc/vecmap-ae/kernels        # written by ae/admin/setup.sh, root-owned
+
+case "$#:$1" in
+  1:mmap) kernel=$KERNEL_MMAP ;;
+  1:vecmap) kernel=$KERNEL_VECMAP ;;
+  *) echo "usage: vecmap-boot {mmap|vecmap}" >&2; exit 2 ;;
+esac
+[ -n "$kernel" ] && [ -e "/boot/vmlinuz-$kernel" ] || { echo "kernel '$kernel' is not installed" >&2; exit 1; }
+
+# Find the full id of the GRUB entry, including the submenu that holds it.
+entry=$(awk -v want="gnulinux-$kernel-advanced-" '
+  function id(line) {
+    if (!match(line, /menuentry_id_option .[^\047"]+/)) return ""
+    return substr(line, RSTART + 21, RLENGTH - 21)
+  }
+  /^submenu / { sub_id = id($0) }
+  /^}/ { sub_id = "" }
+  /^[ \t]*menuentry / {
+    entry = id($0)
+    if (index(entry, want) == 1) { print (sub_id == "" ? "" : sub_id ">") entry; exit }
+  }' /boot/grub/grub.cfg)
+[ -n "$entry" ] || { echo "no GRUB entry for $kernel; run update-grub" >&2; exit 1; }
+
+if [ "${VECMAP_BOOT_TEST:-}" = 1 ]; then echo "$entry"; exit 0; fi
+grub-reboot "$entry"
+echo "rebooting into $kernel; log in again in a few minutes"
+systemctl reboot

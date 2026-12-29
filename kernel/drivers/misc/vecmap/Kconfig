@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config VECMAP
+	tristate "VecMap vector page faults (/dev/mybdev)"
+	depends on X86_64 && MMU
+	help
+	  The entry point of the VecMap user-space runtime. It registers
+	  /dev/mybdev, through which a program submits the page faults of
+	  many addresses at once and asks whether pages are present.
+
+	  To compile it as a module, choose M here: the module will be called
+	  vmapk_driver.
+
+	  It is a research prototype. If unsure, say N.

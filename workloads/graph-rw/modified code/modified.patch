@@ -1,0 +1,313 @@
+diff --git a/include/batch_load.hpp b/include/batch_load.hpp
+new file mode 100644
+index 0000000..5e444fc
+--- /dev/null
++++ b/include/batch_load.hpp
+@@ -0,0 +1,13 @@
++// The loads that take the page faults of this workload, in a loop of their own.
++//
++// Plain C++: the caller first collects the addresses of a batch, then loads all
++// of them here, then uses the values. The loop has no dependences between its
++// iterations, so the compiler can vectorize it. See pfpa/ in the artifact for
++// the same file as LLVM IR with the load marked.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++// values[i] = *addresses[i]: the destination vertices of the selected edges.
++void load_neighbours(const uint32_t *const *addresses, uint32_t *__restrict values, size_t count);
+diff --git a/include/walk.hpp b/include/walk.hpp
+index 15fa9e4..fdcc250 100644
+--- a/include/walk.hpp
++++ b/include/walk.hpp
+@@ -27,6 +27,7 @@
+ #include "type.hpp"
+ #include "graph.hpp"
+ #include "path.hpp"
++#include "batch_load.hpp"
+ 
+ template<typename walker_data_t>
+ struct Walker
+@@ -947,18 +948,54 @@ public:
+                         {
+                             walker_msg_t *begin = data_begin + next_workload;
+                             walker_msg_t *end = data_begin + std::min(next_workload + work_step_length, data_amount);
+-                            for (walker_msg_t *p = begin; p != end; p++)
++                            const size_t walker_num = static_cast<size_t>(end - begin);
++
++                            // State of each walker of this chunk across the rounds.
++                            std::vector<vertex_id_t> current_vertices(walker_num);
++                            std::vector<uint8_t> active_flags(walker_num, 1);   // 1: active, 0: finished
++                            std::vector<AdjUnit<edge_data_t>*> ac_edges(walker_num, nullptr);
++                            std::vector<const vertex_id_t*> addresses(walker_num);
++                            std::vector<vertex_id_t> neighbours(walker_num);
++
++                            // Each walker starts at its own dst_vertex_id.
++                            for (size_t i = 0; i < walker_num; ++i)
+                             {
+-                                walker_t& walker = p->data;
+-                                vertex_id_t current_v = p->dst_vertex_id;
+-                                while (true)
++                                current_vertices[i] = (begin + i)->dst_vertex_id;
++                            }
++
++                            // One round advances every active walker by one step.
++                            while (true)
++                            {
++                                bool any_active = false;
++
++                                // Forget the edges of the last round.
++                                for (size_t i = 0; i < walker_num; ++i)
+                                 {
++                                    ac_edges[i] = nullptr;
++                                }
++
++                                // Select the next edge of every active walker.
++                                for (walker_msg_t *p = begin; p != end; ++p)
++                                {
++                                    size_t idx = static_cast<size_t>(p - begin);
++                                    if (!active_flags[idx])
++                                    {
++                                        continue;
++                                    }
++
++                                    any_active = true;
++
++                                    walker_t& walker = p->data;
++                                    vertex_id_t current_v = current_vertices[idx];
++
+                                     vertex_id_t degree = this->vertex_out_degree[current_v];
+                                     bool terminate_flag = false;
++
+                                     if (degree == 0)
+                                     {
+                                         terminate_flag = true;
+-                                    } else
++                                    }
++                                    else
+                                     {
+                                         real_t extension_comp = extension_comp_func(walker, current_v);
+                                         // continue to walk at a probability of extension_comp
+@@ -967,42 +1004,65 @@ public:
+                                             terminate_flag = true;
+                                         }
+                                     }
++
+                                     if (terminate_flag)
+                                     {
+-                                        break;
++                                        active_flags[idx] = 0;
++                                        continue;
+                                     }
+ 
+                                     AdjList<edge_data_t> *adj = this->csr->adj_lists + current_v;
+                                     AdjUnit<edge_data_t> *candidate = nullptr;
+                                     AdjUnit<edge_data_t> *ac_edge = nullptr;
+-                                    
++
+                                     while (ac_edge == nullptr)
+                                     {
+                                         if (outlier_opt_flag)
+                                         {
+                                             real_t outlier_overflow_upperbound;
+                                             vertex_id_t outlier_num_upperbound;
+-                                            outlier_upperbound_func(p->data, current_v, adj, outlier_overflow_upperbound, outlier_num_upperbound);
++                                            outlier_upperbound_func(
++                                                walker, current_v, adj,
++                                                outlier_overflow_upperbound,
++                                                outlier_num_upperbound
++                                            );
++
+                                             if (outlier_overflow_upperbound > 0 && outlier_num_upperbound > 0)
+                                             {
+-                                                real_t randval = randgen[worker_id].gen_float(outlier_overflow_upperbound * outlier_num_upperbound + regular_area[current_v]) - regular_area[current_v];
++                                                real_t randval =
++                                                    randgen[worker_id].gen_float(
++                                                        outlier_overflow_upperbound * outlier_num_upperbound +
++                                                        regular_area[current_v]
++                                                    ) - regular_area[current_v];
++
+                                                 if (randval > 0)
+                                                 {
+-                                                    //fall in appendix area
++                                                    // fall in appendix area
+                                                     vertex_id_t outlier_idx = randval / outlier_overflow_upperbound;
+                                                     if (outlier_idx + 1 > outlier_num_upperbound)
+                                                     {
+-                                                        //in case of round-off error
++                                                        // in case of round-off error
+                                                         outlier_idx = outlier_num_upperbound - 1;
+                                                     }
+-                                                    candidate = outlier_search_func(p->data, current_v, adj, outlier_idx);
++
++                                                    candidate = outlier_search_func(walker, current_v, adj, outlier_idx);
+                                                     if (candidate != nullptr)
+                                                     {
+-                                                        real_t outlier_static_comp =  static_comp_func ? static_comp_func(current_v, candidate) : 1.0;
+-                                                        randval = (randval - outlier_idx * outlier_overflow_upperbound) / outlier_static_comp + dcomp_upperbound[current_v];
++                                                        real_t outlier_static_comp =
++                                                            static_comp_func ? static_comp_func(current_v, candidate) : 1.0;
++
++                                                        randval =
++                                                            (randval - outlier_idx * outlier_overflow_upperbound) / outlier_static_comp +
++                                                            dcomp_upperbound[current_v];
++
+                                                         #ifdef UNIT_TEST
+-                                                        assert(outlier_overflow_upperbound / outlier_static_comp + dcomp_upperbound[current_v] + 1e-6 >= dynamic_comp_func(walker, current_v, candidate));
++                                                        assert(
++                                                            outlier_overflow_upperbound / outlier_static_comp +
++                                                            dcomp_upperbound[current_v] + 1e-6 >=
++                                                            dynamic_comp_func(walker, current_v, candidate)
++                                                        );
+                                                         #endif
++
+                                                         if (randval <= dynamic_comp_func(walker, current_v, candidate))
+                                                         {
+                                                             ac_edge = candidate;
+@@ -1016,31 +1076,79 @@ public:
+                                         if (alias_tables == nullptr)
+                                         {
+                                             candidate = adj->begin + gen->gen(degree);
+-                                        } else
++                                        }
++                                        else
+                                         {
+-                                            AliasBucket<edge_data_t>* bucket = alias_tables->index[current_v] + gen->gen(degree);
++                                            AliasBucket<edge_data_t>* bucket =
++                                                alias_tables->index[current_v] + gen->gen(degree);
++
+                                             if (bucket->q_ptr == nullptr || gen->gen_float(1.0) < bucket->p)
+                                             {
+                                                 candidate = bucket->p_ptr;
+-                                            } else
++                                            }
++                                            else
+                                             {
+                                                 candidate = bucket->q_ptr;
+                                             }
+                                         }
++
+                                         if (dynamic_comp_func)
+                                         {
+                                             real_t dart_height = gen->gen_float(dcomp_upperbound[current_v]);
+-                                            if ((dcomp_lowerbound != nullptr && dart_height <= dcomp_lowerbound[current_v]) || dart_height <= dynamic_comp_func(walker, current_v, candidate))
++                                            if ((dcomp_lowerbound != nullptr && dart_height <= dcomp_lowerbound[current_v]) ||
++                                                dart_height <= dynamic_comp_func(walker, current_v, candidate))
+                                             {
+                                                 ac_edge = candidate;
+                                             }
+-                                        } else
++                                        }
++                                        else
+                                         {
+                                             ac_edge = candidate;
+                                         }
+                                     }
+ 
+-                                    walker.step ++;
++                                    // Keep the edge; it is read below, together with the others.
++                                    ac_edges[idx] = ac_edge;
++                                }
++
++                                if (!any_active)
++                                {
++                                    break;
++                                }
++
++                                // Load the destinations of all selected edges.
++                                size_t selected = 0;
++                                for (size_t i = 0; i < walker_num; ++i)
++                                {
++                                    if (active_flags[i] && ac_edges[i] != nullptr)
++                                    {
++                                        addresses[selected++] = &ac_edges[i]->neighbour;
++                                    }
++                                }
++                                load_neighbours(addresses.data(), neighbours.data(), selected);
++
++                                // Take the step with every walker, in the same order.
++                                selected = 0;
++                                for (walker_msg_t *p = begin; p != end; ++p)
++                                {
++                                    size_t idx = static_cast<size_t>(p - begin);
++                                    if (!active_flags[idx])
++                                    {
++                                        continue;
++                                    }
++
++                                    AdjUnit<edge_data_t>* ac_edge = ac_edges[idx];
++                                    if (ac_edge == nullptr)
++                                    {
++                                        continue;
++                                    }
++
++                                    const vertex_id_t neighbour = neighbours[selected++];
++                                    walker_t& walker = p->data;
++                                    vertex_id_t current_v = current_vertices[idx];
++
++                                    walker.step++;
++
+                                     if (walker_update_state_func != nullptr)
+                                     {
+                                         walker_update_state_func(walker, current_v, ac_edge);
+@@ -1048,18 +1156,21 @@ public:
+ 
+                                     if (output_flag)
+                                     {
+-                                        pc->add_footprint(Footprint(walker.id, ac_edge->neighbour, walker.step), worker_id);
++                                        pc->add_footprint(Footprint(walker.id, neighbour, walker.step), worker_id);
+                                     }
++
+                                     #ifdef COLLECT_WALK_SEQUENCE
+-                                    footprints[worker_id].push_back(Footprint(walker.id, ac_edge->neighbour, walker.step));
++                                    footprints[worker_id].push_back(Footprint(walker.id, neighbour, walker.step));
+                                     #endif
+-                                    if (this->is_local_vertex(ac_edge->neighbour))
++
++                                    if (this->is_local_vertex(neighbour))
+                                     {
+-                                        current_v = ac_edge->neighbour;
+-                                    } else
++                                        current_vertices[idx] = neighbour;
++                                    }
++                                    else
+                                     {
+-                                        this->emit(ac_edge->neighbour, walker, worker_id);
+-                                        break;
++                                        this->emit(neighbour, walker, worker_id);
++                                        active_flags[idx] = 0;
+                                     }
+                                 }
+                             }
+diff --git a/src/apps/CMakeLists.txt b/src/apps/CMakeLists.txt
+index 660ac27..036717c 100644
+--- a/src/apps/CMakeLists.txt
++++ b/src/apps/CMakeLists.txt
+@@ -5,3 +5,13 @@ add_app_exec(deepwalk)
+ # Keep stack traces usable for perf.
+ target_compile_options(deepwalk PRIVATE -fno-omit-frame-pointer -fno-optimize-sibling-calls)
+ target_link_options(deepwalk PRIVATE -Wl,--build-id)
++
++# The batch of page-fault-prone loads. BATCH_LOAD_OBJECT replaces the source
++# with an object that was compiled elsewhere, for example by another compiler.
++set(BATCH_LOAD_OBJECT "" CACHE FILEPATH "Object file to link instead of batch_load.cpp")
++if(BATCH_LOAD_OBJECT)
++    target_sources(deepwalk PRIVATE ${BATCH_LOAD_OBJECT})
++    set_source_files_properties(${BATCH_LOAD_OBJECT} PROPERTIES EXTERNAL_OBJECT TRUE)
++else()
++    target_sources(deepwalk PRIVATE batch_load.cpp)
++endif()
+diff --git a/src/apps/batch_load.cpp b/src/apps/batch_load.cpp
+new file mode 100644
+index 0000000..23043b7
+--- /dev/null
++++ b/src/apps/batch_load.cpp
+@@ -0,0 +1,7 @@
++#include "batch_load.hpp"
++
++void load_neighbours(const uint32_t *const *addresses, uint32_t *__restrict values, size_t count)
++{
++    for (size_t i = 0; i < count; ++i)
++        values[i] = *addresses[i];
++}

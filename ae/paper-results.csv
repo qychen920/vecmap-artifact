@@ -1,0 +1,70 @@
+workload,point,system,value
+graph-rw,12.5,mmap,209.54
+graph-rw,12.5,mmap-fl,55.35
+graph-rw,12.5,vecmap,28.62
+graph-rw,25,mmap,183.66
+graph-rw,25,mmap-fl,48.20
+graph-rw,25,vecmap,27.44
+graph-rw,50,mmap,103.60
+graph-rw,50,mmap-fl,31.50
+graph-rw,50,vecmap,19.56
+graph-rw,75,mmap,35.39
+graph-rw,75,mmap-fl,16.82
+graph-rw,75,vecmap,9.08
+M-Interp,12.5,mmap,843.50
+M-Interp,12.5,mmap-fl,292.56
+M-Interp,12.5,vecmap,159.74
+M-Interp,25,mmap,712.38
+M-Interp,25,mmap-fl,229.67
+M-Interp,25,vecmap,125.38
+M-Interp,50,mmap,423.01
+M-Interp,50,mmap-fl,140.30
+M-Interp,50,vecmap,89.88
+M-Interp,75,mmap,198.57
+M-Interp,75,mmap-fl,81.46
+M-Interp,75,vecmap,51.44
+graph-db,12.5,mmap,0.8176926386291011
+graph-db,12.5,mmap-fl,2.2344496271262186
+graph-db,12.5,vecmap,4.028566196667277
+graph-db,25,mmap,1.217283769595848
+graph-db,25,mmap-fl,2.932365652667953
+graph-db,25,vecmap,5.647795755168054
+graph-db,50,mmap,3.646610309961876
+graph-db,50,mmap-fl,5.95032828231603
+graph-db,50,vecmap,10.596026490066226
+graph-db,75,mmap,6.251687245137182
+graph-db,75,mmap-fl,7.3661125341101235
+graph-db,75,vecmap,20.928960449021336
+embed-lookup,12.5,mmap,13.051710
+embed-lookup,12.5,mmap-fl,14.18
+embed-lookup,12.5,vecmap,20.43
+embed-lookup,25,mmap,17.582945
+embed-lookup,25,mmap-fl,20.34
+embed-lookup,25,vecmap,28.69
+embed-lookup,50,mmap,39.580448
+embed-lookup,50,mmap-fl,48.44
+embed-lookup,50,vecmap,62.27
+embed-lookup,75,mmap,147.635947
+embed-lookup,75,mmap-fl,154.296748
+embed-lookup,75,vecmap,217.058484
+client-threads,22,mmap,0.5309412018819453
+client-threads,22,mmap-fl,0.5401065974020872
+client-threads,22,vecmap,1.1563868692271
+client-threads,44,mmap,0.8251088112244802
+client-threads,44,mmap-fl,0.9835787064151685
+client-threads,44,vecmap,1.8294914013904136
+client-threads,88,mmap,0.8516890057595469
+client-threads,88,mmap-fl,1.6683191873768903
+client-threads,88,vecmap,2.9388976462101577
+client-threads,176,mmap,0.8370270321684707
+client-threads,176,mmap-fl,2.321189292986843
+client-threads,176,vecmap,4.4796253404260735
+client-threads,352,mmap,0.9125686630143179
+client-threads,352,mmap-fl,2.6975577905775534
+client-threads,352,vecmap,4.719004719004719
+adaptive-policy,"none, cold",mmap-fl,346.575158
+adaptive-policy,"none, warm",mmap-fl,1254.748437
+adaptive-policy,"always, cold",vecmap,213.399107
+adaptive-policy,"always, warm",vecmap,336.701257
+adaptive-policy,"adaptive, cold",vecmap,439.092991
+adaptive-policy,"adaptive, warm",vecmap,1231.661243

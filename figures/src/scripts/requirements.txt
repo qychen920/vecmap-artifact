@@ -1,0 +1,4 @@
+# Plot dependencies.
+matplotlib==3.10.9
+numpy==1.26.4
+pypdf==7.3.1

@@ -1,0 +1,226 @@
+diff --git a/deps/LiveGraph/CMakeLists.txt b/deps/LiveGraph/CMakeLists.txt
+index 3b7ddfa..3ff0fbe 100644
+--- a/deps/LiveGraph/CMakeLists.txt
++++ b/deps/LiveGraph/CMakeLists.txt
+@@ -34,6 +34,15 @@ add_library(corelib OBJECT
+     src/transaction.cpp)
+ target_link_libraries(corelib OpenMP::OpenMP_CXX)
+ 
++# The batch of page-fault-prone loads. BATCH_LOAD_OBJECT replaces the source
++# with an object that was compiled elsewhere, for example by another compiler.
++set(BATCH_LOAD_OBJECT "" CACHE FILEPATH "Object file to link instead of batch_load.cpp")
++if(BATCH_LOAD_OBJECT)
++    target_sources(corelib INTERFACE ${BATCH_LOAD_OBJECT})
++else()
++    target_sources(corelib PRIVATE src/batch_load.cpp)
++endif()
++
+ set(BUILD_SHARED_LIVEGRAPH OFF CACHE BOOL "Build Shared LiveGraph.")
+ if(BUILD_SHARED_LIVEGRAPH)
+     add_library(livegraph SHARED bind/livegraph.cpp src/graph.cpp src/transaction.cpp)
+diff --git a/deps/LiveGraph/core/batch_load.hpp b/deps/LiveGraph/core/batch_load.hpp
+new file mode 100644
+index 0000000..51a6d0f
+--- /dev/null
++++ b/deps/LiveGraph/core/batch_load.hpp
+@@ -0,0 +1,13 @@
++// The loads that take the page faults of this workload, in a loop of their own.
++//
++// Plain C++: the caller first collects the addresses of a batch, then loads all
++// of them here, then uses the values. The loop has no dependences between its
++// iterations, so the compiler can vectorize it. See pfpa/ in the artifact for
++// the same file as LLVM IR with the load marked.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++// values[i] = *addresses[i]: the creation times in the headers of the selected vertices.
++void load_timestamps(const int64_t *const *addresses, int64_t *__restrict values, size_t count);
+diff --git a/deps/LiveGraph/core/transaction.hpp b/deps/LiveGraph/core/transaction.hpp
+index d073403..d77dc8c 100644
+--- a/deps/LiveGraph/core/transaction.hpp
++++ b/deps/LiveGraph/core/transaction.hpp
+@@ -104,6 +104,9 @@ namespace livegraph
+         bool del_edge(vertex_t src, label_t label, vertex_t dst);
+ 
+         std::string_view get_vertex(vertex_t vertex_id);
++        // Same results as get_vertex for up to MAX_VERTEX_BATCH vertices.
++        static constexpr size_t MAX_VERTEX_BATCH = 128;
++        void get_vertices(const vertex_t *vertex_ids, std::string_view *vertices, size_t count);
+         std::string_view get_edge(vertex_t src, label_t label, vertex_t dst);
+         EdgeIterator get_edges(vertex_t src, label_t label, bool reverse = false);
+ 
+diff --git a/deps/LiveGraph/src/batch_load.cpp b/deps/LiveGraph/src/batch_load.cpp
+new file mode 100644
+index 0000000..6da6698
+--- /dev/null
++++ b/deps/LiveGraph/src/batch_load.cpp
+@@ -0,0 +1,7 @@
++#include "core/batch_load.hpp"
++
++void load_timestamps(const int64_t *const *addresses, int64_t *__restrict values, size_t count)
++{
++    for (size_t i = 0; i < count; ++i)
++        values[i] = *addresses[i];
++}
+diff --git a/deps/LiveGraph/src/transaction.cpp b/deps/LiveGraph/src/transaction.cpp
+index b5196b2..e6f6cf1 100644
+--- a/deps/LiveGraph/src/transaction.cpp
++++ b/deps/LiveGraph/src/transaction.cpp
+@@ -14,9 +14,12 @@
+  */
+ 
+ #include "core/transaction.hpp"
++#include "core/batch_load.hpp"
+ #include "core/edge_iterator.hpp"
+ #include "core/graph.hpp"
+ 
++#include <stdexcept>
++
+ using namespace livegraph;
+ 
+ vertex_t Transaction::new_vertex(bool use_recycled_vertex)
+@@ -209,6 +212,60 @@ std::string_view Transaction::get_vertex(vertex_t vertex_id)
+     return std::string_view(vertex_block->get_data(), vertex_block->get_length());
+ }
+ 
++void Transaction::get_vertices(const vertex_t *vertex_ids, std::string_view *vertices, size_t count)
++{
++    check_valid();
++    if (count > MAX_VERTEX_BATCH)
++        throw std::invalid_argument("The batch of vertices is too large.");
++
++    VertexBlockHeader *blocks[MAX_VERTEX_BATCH];
++    const timestamp_t *addresses[MAX_VERTEX_BATCH];
++    timestamp_t creation_times[MAX_VERTEX_BATCH];
++    size_t positions[MAX_VERTEX_BATCH];
++    size_t selected = 0;
++
++    // Find the newest version of every vertex.
++    const auto max_vertex_id = graph.vertex_id.load(std::memory_order_relaxed);
++    for (size_t i = 0; i < count; i++)
++    {
++        vertices[i] = std::string_view();
++        if (vertex_ids[i] >= max_vertex_id)
++            continue;
++
++        uintptr_t pointer = graph.vertex_ptrs[vertex_ids[i]];
++        if (!batch_update && trace_cache)
++        {
++            auto cache_iter = vertex_ptr_cache.find(vertex_ids[i]);
++            if (cache_iter != vertex_ptr_cache.end())
++                pointer = cache_iter->second;
++        }
++
++        auto vertex_block = graph.block_manager.convert<VertexBlockHeader>(pointer);
++        if (!vertex_block)
++            continue;
++        blocks[selected] = vertex_block;
++        addresses[selected] = vertex_block->get_creation_time_pointer();
++        positions[selected] = i;
++        selected++;
++    }
++
++    // Load the creation times of all of them.
++    load_timestamps(addresses, creation_times, selected);
++
++    for (size_t i = 0; i < selected; i++)
++    {
++        if (cmp_timestamp(&creation_times[i], read_epoch_id, local_txn_id) > 0)
++        {
++            // This transaction must see an older version.
++            vertices[positions[i]] = get_vertex(vertex_ids[positions[i]]);
++        }
++        else if (blocks[i]->get_length() != blocks[i]->TOMBSTONE)
++        {
++            vertices[positions[i]] = std::string_view(blocks[i]->get_data(), blocks[i]->get_length());
++        }
++    }
++}
++
+ std::pair<EdgeEntry *, char *>
+ Transaction::find_edge(vertex_t dst, EdgeBlockHeader *edge_block, size_t num_entries, size_t data_length)
+ {
+diff --git a/src/query3.cpp b/src/query3.cpp
+index d9eab2c..056929c 100644
+--- a/src/query3.cpp
++++ b/src/query3.cpp
+@@ -1,5 +1,41 @@
+ #include "manual.hpp"
+ 
++// Counts the messages of nbrs that were created in [startDate, endDate) in the
++// two countries. The edges are ordered by date, newest first.
++static void countMessages(Transaction &engine, EdgeIterator &nbrs, uint64_t startDate, uint64_t endDate,
++                          uint64_t countryX, uint64_t countryY, int &xCount, int &yCount)
++{
++    constexpr size_t BATCH = Transaction::MAX_VERTEX_BATCH;
++    vertex_t ids[BATCH];
++    std::string_view messages[BATCH];
++    bool more = true;
++    while (more)
++    {
++        // Collect the next messages in the date range.
++        size_t count = 0;
++        while (count < BATCH && (more = nbrs.valid()))
++        {
++            uint64_t date = *(uint64_t*)nbrs.edge_data().data();
++            if(date < startDate)
++            {
++                more = false;
++                break;
++            }
++            if(date < endDate) ids[count++] = nbrs.dst_id();
++            nbrs.next();
++        }
++
++        // Load them together, then use them.
++        engine.get_vertices(ids, messages, count);
++        for (size_t i = 0; i < count; i++)
++        {
++            auto message = (const snb::MessageSchema::Message*)messages[i].data();
++            if(message->place == countryX) xCount++;
++            if(message->place == countryY) yCount++;
++        }
++    }
++}
++
+ void InteractiveHandler::query3(std::vector<Query3Response> & _return, const Query3Request& request)
+ {
+     _return.clear();
+@@ -27,33 +63,11 @@ void InteractiveHandler::query3(std::vector<Query3Response> & _return, const Que
+             int xCount = 0, yCount = 0;
+             {
+                 auto nbrs = engine.get_edges(vid, (label_t)snb::EdgeSchema::Person2Comment_creator);
+-                while (nbrs.valid() && *(uint64_t*)nbrs.edge_data().data() >= (uint64_t)request.startDate)
+-                {
+-                    uint64_t date = *(uint64_t*)nbrs.edge_data().data();
+-                    if(date < endDate)
+-                    {
+-                        auto message = (snb::MessageSchema::Message*)engine.get_vertex(nbrs.dst_id()).data();
+-                        if(message->place == countryX) xCount++;
+-                        if(message->place == countryY) yCount++;
+-                    }
+-                    nbrs.next();
+-                }
+-
++                countMessages(engine, nbrs, (uint64_t)request.startDate, endDate, countryX, countryY, xCount, yCount);
+             }
+             {
+                 auto nbrs = engine.get_edges(vid, (label_t)snb::EdgeSchema::Person2Post_creator);
+-                while (nbrs.valid() && *(uint64_t*)nbrs.edge_data().data() >= (uint64_t)request.startDate)
+-                {
+-                    uint64_t date = *(uint64_t*)nbrs.edge_data().data();
+-                    if(date < endDate)
+-                    {
+-                        auto message = (snb::MessageSchema::Message*)engine.get_vertex(nbrs.dst_id()).data();
+-                        if(message->place == countryX) xCount++;
+-                        if(message->place == countryY) yCount++;
+-                    }
+-                    nbrs.next();
+-                }
+-
++                countMessages(engine, nbrs, (uint64_t)request.startDate, endDate, countryX, countryY, xCount, yCount);
+             }
+ 
+ 

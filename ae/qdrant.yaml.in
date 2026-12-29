@@ -1,0 +1,48 @@
+# Server configuration of the paper's runs. ae/run.sh fills in @...@.
+log_level: INFO
+telemetry_disabled: true
+
+storage:
+  mmap_advice: random
+  storage_path: @STORE@/storage
+  snapshots_path: @STORE@/snapshots
+  temp_path: @STORE@/tmp
+  on_disk_payload: true
+
+  wal:
+    wal_capacity_mb: 64
+    wal_segments_ahead: 0
+
+  performance:
+    max_search_threads: @THREADS@
+    optimizer_cpu_budget: 0
+
+  optimizers:
+    deleted_threshold: 0.2
+    vacuum_min_vector_number: 1000
+    default_segment_number: 16
+    max_segment_size_kb: null
+    indexing_threshold_kb: 20000
+    flush_interval_sec: 30
+    max_optimization_threads: null
+
+  hnsw_index:
+    m: 16
+    ef_construct: 100
+    full_scan_threshold_kb: 10000
+    max_indexing_threads: 0
+    on_disk: true
+
+  collection:
+    vectors:
+      on_disk: true
+
+service:
+  host: 127.0.0.1
+  http_port: 6333
+  grpc_port: null
+  max_request_size_mb: 256
+  max_workers: @THREADS@
+
+cluster:
+  enabled: false

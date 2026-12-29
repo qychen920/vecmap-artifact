@@ -1,0 +1,7 @@
+system,policy,phase,exec_time_s,qps
+mmap-fl,none,cold,34.624524,346.575158
+mmap-fl,none,warm,9.56367,1254.748437
+vecmap,always,cold,56.232663,213.399107
+vecmap,always,warm,35.639903,336.701257
+vecmap,adaptive,cold,27.329063,439.092991
+vecmap,adaptive,warm,9.742939,1231.661243

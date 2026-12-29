@@ -1,0 +1,17 @@
+workload,point,metric,mmap,mmap-fl,vecmap
+graph-rw,12.5,exec_time_s,209.54,55.35,28.62
+graph-rw,12.5,disk_kiops,437.82,1647.98,3334.89
+graph-rw,25,exec_time_s,183.66,48.20,27.44
+graph-rw,25,disk_kiops,430.47,1660.12,3169.07
+graph-rw,50,exec_time_s,103.60,31.50,19.56
+graph-rw,50,disk_kiops,419.22,1588.01,2469.44
+graph-rw,75,exec_time_s,35.39,16.82,9.08
+graph-rw,75,disk_kiops,395.04,1564.39,2012.40
+M-Interp,12.5,exec_time_s,843.50,292.56,159.74
+M-Interp,12.5,disk_kiops,414.20,1151.44,2025.54
+M-Interp,25,exec_time_s,712.38,229.67,125.38
+M-Interp,25,disk_kiops,404.83,1040.53,1798.05
+M-Interp,50,exec_time_s,423.01,140.30,89.88
+M-Interp,50,disk_kiops,391.21,1121.56,1348.52
+M-Interp,75,exec_time_s,198.57,81.46,51.44
+M-Interp,75,disk_kiops,367.16,924.54,735.99

@@ -1,0 +1,13 @@
+diff --git a/livegraph/pom.xml b/livegraph/pom.xml
+index 10005f0..688721b 100644
+--- a/livegraph/pom.xml
++++ b/livegraph/pom.xml
+@@ -21,7 +21,7 @@
+         <dependency>
+             <groupId>org.apache.thrift</groupId>
+             <artifactId>libthrift</artifactId>
+-            <version>0.13.0</version>
++            <version>0.16.0</version>
+         </dependency>
+         <dependency>
+             <groupId>javax.annotation</groupId>

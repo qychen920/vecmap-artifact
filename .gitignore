@@ -1,0 +1,25 @@
+# Results of experiments (ae/run.sh, ae/smoke.sh, ae/plot.sh)
+/results/
+/results-*/
+
+# Figures drawn from these results, and their data
+/figures/measured/
+
+# Downloaded sources and everything that is built (make sources compiler
+# workloads kernel module)
+/src/
+/build/
+
+# Settings of one machine
+/ae/config.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Login to the evaluation server (ae/README.md)
+/ae_key
+/ae_key.pub
+/ts.sock
+/ts.log

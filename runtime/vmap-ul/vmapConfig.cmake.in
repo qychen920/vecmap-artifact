@@ -1,0 +1,26 @@
+@PACKAGE_INIT@
+
+# vmapConfig.cmake
+# 此文件用于帮助其他项目通过 find_package(vmap) 找到并使用 vmap 库
+
+# 设置包含目录和库目录的变量
+set_and_check(vmap_INCLUDE_DIR "@PACKAGE_INCLUDE_INSTALL_DIR@")
+set_and_check(vmap_LIB_DIR "@PACKAGE_LIB_INSTALL_DIR@")
+
+# 设置兼容的变量名
+set(BMAP_INCLUDE_DIRS ${vmap_INCLUDE_DIR})
+set(BMAP_LIBRARIES vmap)
+
+# 查找依赖项（pthread）
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+# 包含导出的目标文件
+include("${CMAKE_CURRENT_LIST_DIR}/vmapTargets.cmake")
+
+# 检查所需的组件
+check_required_components(vmap)
+
+# 设置找到包的标志
+set(vmap_FOUND TRUE)
+
